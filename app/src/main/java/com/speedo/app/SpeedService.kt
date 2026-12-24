@@ -9,6 +9,7 @@ import android.hardware.*
 import android.location.*
 import android.os.*
 import java.util.Locale
+import kotlin.math.sqrt
 
 class SpeedService : Service(), LocationListener, SensorEventListener {
     private lateinit var lm: LocationManager
@@ -45,26 +46,29 @@ class SpeedService : Service(), LocationListener, SensorEventListener {
             .apply { acquire(12 * 60 * 60 * 1000L) }
 
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, this)
-        } catch (_: Exception) { }
-        try {
-            lm.registerGnssStatusCallback(Tracker.gnssCb, Handler(Looper.getMainLooper()))
-        } catch (_: Exception) { }
+        try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, this) } catch (_: Exception) { }
+        try { lm.registerGnssStatusCallback(Tracker.gnssCb, Handler(Looper.getMainLooper())) } catch (_: Exception) { }
 
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
-            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
-        }
+        sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
 
-    override fun onSensorChanged(e: SensorEvent) { Tracker.onPressure(e.values[0]) }
+    override fun onSensorChanged(e: SensorEvent) {
+        when (e.sensor.type) {
+            Sensor.TYPE_PRESSURE -> Tracker.onPressure(e.values[0])
+            Sensor.TYPE_GYROSCOPE -> Tracker.onGyro(e.values[2], e.timestamp)
+            Sensor.TYPE_LINEAR_ACCELERATION -> {
+                val mag = sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2])
+                Tracker.onLinearAccel(mag)
+            }
+        }
+    }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
     private fun notif(t: String): Notification {
-        val pi = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, "speedo")
             .setContentTitle("SpeedO")
             .setContentText(t)

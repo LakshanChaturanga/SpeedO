@@ -25,6 +25,7 @@ import android.widget.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.sqrt
 
 class MainActivity : Activity(), LocationListener, SensorEventListener {
     private lateinit var lm: LocationManager
@@ -32,6 +33,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
     private val h = Handler(Looper.getMainLooper())
     private lateinit var root: LinearLayout
     private lateinit var gauge: GaugeView
+    private lateinit var pathMap: PathMapView
     private lateinit var title: TextView; private lateinit var status: TextView
     private lateinit var credit: TextView; private lateinit var gps: TextView; private lateinit var lapsTv: TextView; private lateinit var themeBtn: TextView
     private lateinit var bStart: TextView; private lateinit var bLap: TextView; private lateinit var bFinish: TextView; private lateinit var bReset: TextView
@@ -81,7 +83,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         prefs = getSharedPreferences("speedo", MODE_PRIVATE)
         night = prefs.getBoolean("night", true); Tracker.mode = prefs.getInt("mode", 0); Tracker.initVoice(this)
 
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(36), dp(16), dp(16)) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; keepScreenOn = true; setPadding(dp(16), dp(36), dp(16), dp(16)) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         title = tv("SpeedO", 24f, true); themeBtn = tv("", 13f, true).apply { setPadding(dp(14), dp(9), dp(14), dp(9)); setOnClickListener {
             night = !night; prefs.edit().putBoolean("night", night).apply(); applyTheme() } }
@@ -90,13 +92,16 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
 
         val locked = { if (Tracker.state == Tracker.St.IDLE) true else { Toast.makeText(this, "Reset first to switch mode", Toast.LENGTH_SHORT).show(); false } }
         val modeSeg = Seg(listOf("Runner", "Vehicle"), Tracker.mode, locked) { Tracker.mode = it; prefs.edit().putInt("mode", it).apply(); refresh() }
-        val styleSeg = Seg(listOf("Analog", "Digital"), prefs.getInt("style", 0), { true }) { prefs.edit().putInt("style", it).apply(); refresh() }
+        val viewSeg = Seg(listOf("Gauge", "Path Map"), 0, { true }) { idx -> gauge.visibility = if (idx == 0) View.VISIBLE else View.GONE; pathMap.visibility = if (idx == 1) View.VISIBLE else View.GONE; (pathMap.layoutParams as LinearLayout.LayoutParams).apply { height = if (idx == 1) 0 else dp(135); weight = if (idx == 1) 1f else 0f }; pathMap.requestLayout() }
+        segs += viewSeg; root.addView(viewSeg.row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        val styleSeg = Seg(listOf("Analog", "Digital"), prefs.getInt("style", 0), { true }) { prefs.edit().putInt("style", it).apply(); Tracker.digitalStyle = it == 1; SoundEngine.playPreview(Tracker.digitalStyle, Tracker.mode); refresh() }; Tracker.digitalStyle = styleSeg.sel == 1
         segs += modeSeg; segs += styleSeg
         val segRow = LinearLayout(this).apply { setPadding(0, dp(12), 0, 0) }
         segRow.addView(modeSeg.row, LinearLayout.LayoutParams(0, -2, 1f)); segRow.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
         segRow.addView(styleSeg.row, LinearLayout.LayoutParams(0, -2, 1f)); root.addView(segRow)
 
         gauge = GaugeView(this); root.addView(gauge, LinearLayout.LayoutParams(-1, 0, 1f))
+        pathMap = PathMapView(this); root.addView(pathMap, LinearLayout.LayoutParams(-1, dp(135)).apply { setMargins(0, dp(6), 0, dp(4)) })
         status = tv("", 30f, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }
         gps = tv("", 13f).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4)); setOnClickListener {
             if (!hasPerm()) askPerm() else if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }
@@ -149,7 +154,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         themeBtn.text = if (night) "☾  NIGHT" else "☀  DAY"; themeBtn.setTextColor(fg()); themeBtn.background = rect(card(), 20)
         cells.forEach { it.first.setTextColor(dim()); it.second.setTextColor(fg()) }
         sec.forEach { it.setTextColor(fg()); it.background = rect(card(), 16) }
-        gauge.night = night; refresh()
+        gauge.night = night; pathMap.night = night; refresh()
     }
 
     private fun fmtT(ms: Long): String { val s = ms / 1000; return f("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) }
@@ -168,7 +173,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         segs.forEach { it.style() }
         gauge.accent = col; gauge.target = live; gauge.digital = segs[1].sel == 1
         gauge.maxScale = if (Tracker.mode == 0) 40f else 200f; gauge.step = if (Tracker.mode == 0) 5f else 20f
-        gauge.decimals = Tracker.mode == 0
+        gauge.decimals = Tracker.mode == 0; pathMap.mode = Tracker.mode; pathMap.finished = st == Tracker.St.DONE; pathMap.invalidate()
         status.text = label; status.setTextColor(col)
 
         val age = (SystemClock.elapsedRealtime() - Tracker.lastFix) / 1000
@@ -229,10 +234,12 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
 
         // Hero: distance + time
         val hero = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = rect(card(), 18); setPadding(dp(16), dp(22), dp(16), dp(22)) }
-        hero.addView(tx("DISTANCE", 11f, dim(), true, Gravity.CENTER))
+        hero.addView(tx("TRAVELED DISTANCE", 11f, dim(), true, Gravity.CENTER))
         hero.addView(tx(fmtD(t.distM), 44f, topColor, true, Gravity.CENTER))
         hero.addView(tx("in " + fmtT(t.elapsed()), 16f, fg(), true, Gravity.CENTER))
         col.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        val sumMap = PathMapView(this).apply { this.night = this@MainActivity.night; this.mode = t.mode; this.finished = true }
+        col.addView(sumMap, LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(12) })
         col.addView(tx("Top speed class:  $topClass", 13f, topColor, true, Gravity.CENTER).apply { setPadding(0, dp(10), 0, 0) })
 
         if (t.distM < 10 && t.elapsed() > 10000)
@@ -365,6 +372,8 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         try { lm.registerGnssStatusCallback(Tracker.gnssCb, h) } catch (e: Exception) { }
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
     private fun stopListening() {
         if (!listening) return
@@ -374,11 +383,18 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         listening = false
     }
 
-    override fun onStart() { super.onStart(); sync(); h.post(ticker) }
+    override fun onResume() { super.onResume(); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    override fun onStart() { super.onStart(); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); sync(); h.post(ticker) }
     override fun onStop() { super.onStop(); stopListening(); h.removeCallbacks(ticker) }
     private val ticker = object : Runnable { override fun run() { refresh(); h.postDelayed(this, 150) } }
 
-    override fun onSensorChanged(e: SensorEvent) { Tracker.onPressure(e.values[0]) }
+    override fun onSensorChanged(e: SensorEvent) {
+        when (e.sensor.type) {
+            Sensor.TYPE_PRESSURE -> Tracker.onPressure(e.values[0])
+            Sensor.TYPE_GYROSCOPE -> Tracker.onGyro(e.values[2], e.timestamp)
+            Sensor.TYPE_LINEAR_ACCELERATION -> Tracker.onLinearAccel(sqrt(e.values[0]*e.values[0] + e.values[1]*e.values[1] + e.values[2]*e.values[2]))
+        }
+    }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onLocationChanged(l: Location) { Tracker.onLocation(l) }
     override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}

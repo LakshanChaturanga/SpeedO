@@ -79,7 +79,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // screen never sleeps while app is open
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         prefs = getSharedPreferences("speedo", MODE_PRIVATE)
-        night = prefs.getBoolean("night", true); Tracker.mode = prefs.getInt("mode", 0)
+        night = prefs.getBoolean("night", true); Tracker.mode = prefs.getInt("mode", 0); Tracker.initVoice(this)
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(36), dp(16), dp(16)) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }

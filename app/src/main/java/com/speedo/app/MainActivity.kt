@@ -34,6 +34,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
     private lateinit var root: LinearLayout
     private lateinit var gauge: GaugeView
     private lateinit var pathMap: PathMapView
+    private lateinit var styleSeg: Seg
     private lateinit var title: TextView; private lateinit var status: TextView
     private lateinit var credit: TextView; private lateinit var gps: TextView; private lateinit var lapsTv: TextView; private lateinit var themeBtn: TextView
     private lateinit var bStart: TextView; private lateinit var bLap: TextView; private lateinit var bFinish: TextView; private lateinit var bReset: TextView
@@ -86,22 +87,21 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; keepScreenOn = true; setPadding(dp(16), dp(36), dp(16), dp(16)) }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         title = tv("SpeedO", 24f, true); themeBtn = tv("", 13f, true).apply { setPadding(dp(14), dp(9), dp(14), dp(9)); setOnClickListener {
-            night = !night; prefs.edit().putBoolean("night", night).apply(); applyTheme() } }
+            SoundEngine.playClick(); night = !night; prefs.edit().putBoolean("night", night).apply(); applyTheme() } }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f)); top.addView(themeBtn)
         root.addView(top)
 
         val locked = { if (Tracker.state == Tracker.St.IDLE) true else { Toast.makeText(this, "Reset first to switch mode", Toast.LENGTH_SHORT).show(); false } }
-        val modeSeg = Seg(listOf("Runner", "Vehicle"), Tracker.mode, locked) { Tracker.mode = it; prefs.edit().putInt("mode", it).apply(); refresh() }
-        val viewSeg = Seg(listOf("Gauge", "Path Map"), 0, { true }) { idx -> gauge.visibility = if (idx == 0) View.VISIBLE else View.GONE; pathMap.visibility = if (idx == 1) View.VISIBLE else View.GONE; (pathMap.layoutParams as LinearLayout.LayoutParams).apply { height = if (idx == 1) 0 else dp(135); weight = if (idx == 1) 1f else 0f }; pathMap.requestLayout() }
-        segs += viewSeg; root.addView(viewSeg.row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        val styleSeg = Seg(listOf("Analog", "Digital"), prefs.getInt("style", 0), { true }) { prefs.edit().putInt("style", it).apply(); Tracker.digitalStyle = it == 1; SoundEngine.playPreview(Tracker.digitalStyle, Tracker.mode); refresh() }; Tracker.digitalStyle = styleSeg.sel == 1
-        segs += modeSeg; segs += styleSeg
+        val modeSeg = Seg(listOf("Runner", "Vehicle"), Tracker.mode, locked) { SoundEngine.playClick(); Tracker.mode = it; prefs.edit().putInt("mode", it).apply(); refresh() }
+        styleSeg = Seg(listOf("Analog", "Digital"), prefs.getInt("style", 0), { true }) { SoundEngine.playClick(); prefs.edit().putInt("style", it).apply(); Tracker.digitalStyle = it == 1; refresh(); gauge.invalidate() }; Tracker.digitalStyle = styleSeg.sel == 1
+        val viewSeg = Seg(listOf("Gauge", "Path Map"), 0, { true }) { idx -> SoundEngine.playClick(); gauge.visibility = if (idx == 0) View.VISIBLE else View.GONE; pathMap.visibility = View.VISIBLE; (pathMap.layoutParams as LinearLayout.LayoutParams).apply { height = if (idx == 1) 0 else dp(125); weight = if (idx == 1) 1f else 0f }; pathMap.requestLayout() }
+        segs += modeSeg; segs += styleSeg; segs += viewSeg
         val segRow = LinearLayout(this).apply { setPadding(0, dp(12), 0, 0) }
         segRow.addView(modeSeg.row, LinearLayout.LayoutParams(0, -2, 1f)); segRow.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
-        segRow.addView(styleSeg.row, LinearLayout.LayoutParams(0, -2, 1f)); root.addView(segRow)
+        segRow.addView(styleSeg.row, LinearLayout.LayoutParams(0, -2, 1f)); root.addView(segRow); root.addView(viewSeg.row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         gauge = GaugeView(this); root.addView(gauge, LinearLayout.LayoutParams(-1, 0, 1f))
-        pathMap = PathMapView(this); root.addView(pathMap, LinearLayout.LayoutParams(-1, dp(135)).apply { setMargins(0, dp(6), 0, dp(4)) })
+        pathMap = PathMapView(this); root.addView(pathMap, LinearLayout.LayoutParams(-1, dp(125)).apply { setMargins(0, dp(6), 0, dp(4)) })
         status = tv("", 30f, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }
         gps = tv("", 13f).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4)); setOnClickListener {
             if (!hasPerm()) askPerm() else if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }
@@ -125,23 +125,23 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         bStart.setOnClickListener {
             if (!hasPerm()) { askPerm(); return@setOnClickListener }
             when (Tracker.state) {
-                Tracker.St.RUN -> Tracker.pause()
+                Tracker.St.RUN -> { SoundEngine.playClick(); Tracker.pause() }
                 Tracker.St.DONE -> { showSummary(); return@setOnClickListener }
                 else -> {
                     if (Tracker.lastFix == 0L || SystemClock.elapsedRealtime() - Tracker.lastFix > 4000)
                         Toast.makeText(this, "No GPS lock yet – distance counts once GPS locks (go outside)", Toast.LENGTH_LONG).show()
-                    Tracker.start()
+                    SoundEngine.playStart(); Tracker.start()
                 }
             }
             sync(); refresh()
         }
-        bLap.setOnClickListener { Tracker.lap(); refresh() }
+        bLap.setOnClickListener { SoundEngine.playClick(); Tracker.lap(); refresh() }
         bFinish.setOnClickListener {
             val was = Tracker.state
-            Tracker.finish(); sync(); refresh()
+            SoundEngine.playFinish(); Tracker.finish(); sync(); refresh()
             if (was == Tracker.St.RUN || was == Tracker.St.PAUSE) showSummary()
         }
-        bReset.setOnClickListener { Tracker.reset(); sync(); refresh() }
+        bReset.setOnClickListener { SoundEngine.playClick(); Tracker.reset(); sync(); refresh() }
         applyTheme(); askPerm()
     }
 
@@ -171,7 +171,7 @@ class MainActivity : Activity(), LocationListener, SensorEventListener {
         val (label, col) = Tracker.statusFor(live); val st = Tracker.state
         if (col != accentNow) { accentNow = col }
         segs.forEach { it.style() }
-        gauge.accent = col; gauge.target = live; gauge.digital = segs[1].sel == 1
+        gauge.accent = col; gauge.target = live; gauge.digital = styleSeg.sel == 1
         gauge.maxScale = if (Tracker.mode == 0) 40f else 200f; gauge.step = if (Tracker.mode == 0) 5f else 20f
         gauge.decimals = Tracker.mode == 0; pathMap.mode = Tracker.mode; pathMap.finished = st == Tracker.St.DONE; pathMap.invalidate()
         status.text = label; status.setTextColor(col)
